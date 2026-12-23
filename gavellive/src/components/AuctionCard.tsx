@@ -1,12 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
 import type { Auction } from "@/lib/types";
 import { displayItemTitle, getItemMedia } from "@/lib/catalog";
 import { formatMoney } from "@/lib/format";
 import AuctionImage from "./AuctionImage";
 import CountdownTimer from "./CountdownTimer";
+import { useNow } from "./useNow";
 import StatusPill, { type PillState } from "./StatusPill";
 
 const ENDING_SOON_MS = 120_000;
@@ -21,14 +21,14 @@ function reserveMet(a: Auction): boolean {
 
 export default function AuctionCard({ auction }: { auction: Auction }) {
   const endsAtMs = new Date(auction.ends_at).getTime();
-  const initiallyOver = auction.status !== "live" || endsAtMs <= Date.now();
-  const [over, setOver] = useState(initiallyOver);
+  const now = useNow();
+  const over = auction.status !== "live" || endsAtMs <= now;
 
   const pill: PillState = over
     ? auction.current_high_bidder_id && reserveMet(auction)
       ? "sold"
       : "ended"
-    : endsAtMs - Date.now() < ENDING_SOON_MS
+    : endsAtMs - now < ENDING_SOON_MS
       ? "ending-soon"
       : "live";
 
@@ -74,8 +74,7 @@ export default function AuctionCard({ auction }: { auction: Auction }) {
             </p>
             <CountdownTimer
               endsAt={auction.ends_at}
-              ended={initiallyOver}
-              onExpire={() => setOver(true)}
+              ended={over}
               className="text-sm font-semibold"
             />
           </div>

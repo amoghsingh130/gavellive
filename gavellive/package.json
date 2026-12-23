@@ -7,13 +7,14 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "db:push": "node --env-file=.env.local scripts/db-push.mjs",
-    "seed": "node --env-file=.env.local scripts/seed.mjs",
-    "loadtest": "node --env-file=.env.local scripts/load-test.mjs"
+    "db:push": "node --env-file-if-exists=.env.local scripts/db-push.mjs",
+    "seed": "node --env-file-if-exists=.env.local scripts/seed.mjs",
+    "loadtest": "node --env-file-if-exists=.env.local scripts/load-test.mjs",
+    "typecheck": "next typegen && tsc --noEmit",
+    "test": "vitest run"
   },
   "dependencies": {
     "@aws-sdk/dsql-signer": "^3.1073.0",
-    "@clerk/nextjs": "^7.5.7",
     "next": "16.2.9",
     "pg": "^8.22.0",
     "react": "19.2.4",
@@ -21,13 +22,17 @@
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
-    "@types/node": "^20",
+    "@types/node": "^22.20.8",
     "@types/pg": "^8.20.0",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.2.9",
     "tailwindcss": "^4",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=22.9"
   }
 }

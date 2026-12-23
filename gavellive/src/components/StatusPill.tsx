@@ -3,12 +3,12 @@ type PillState = "live" | "ending-soon" | "ended" | "sold";
 const CONFIG: Record<PillState, { label: string; className: string; dot: string }> = {
   live: {
     label: "LIVE",
-    className: "border-emerald/40 bg-emerald-soft/50 text-emerald",
+    className: "border-emerald/40 bg-emerald-soft text-emerald",
     dot: "bg-emerald",
   },
   "ending-soon": {
     label: "ENDING SOON",
-    className: "border-rose/40 bg-rose-soft/50 text-rose",
+    className: "border-rose/40 bg-rose-soft text-rose",
     dot: "bg-rose animate-pulse",
   },
   ended: {
@@ -18,7 +18,7 @@ const CONFIG: Record<PillState, { label: string; className: string; dot: string 
   },
   sold: {
     label: "SOLD",
-    className: "border-accent/40 bg-accent-soft/40 text-accent",
+    className: "border-accent/40 bg-accent-soft text-accent",
     dot: "bg-accent",
   },
 };

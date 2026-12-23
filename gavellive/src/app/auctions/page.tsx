@@ -7,11 +7,12 @@ export const dynamic = "force-dynamic";
 
 export default async function FloorPage() {
   let auctions = [] as Awaited<ReturnType<typeof listAuctions>>;
-  let error: string | null = null;
+  let failed = false;
   try {
     auctions = await listAuctions();
   } catch (err) {
-    error = err instanceof Error ? err.message : String(err);
+    console.error(err);
+    failed = true;
   }
 
   return (
@@ -31,9 +32,9 @@ export default async function FloorPage() {
       </div>
 
       <section className="mt-8">
-        {error ? (
+        {failed ? (
           <div className="rounded-3xl border border-rose/30 bg-rose-soft/40 p-6 text-sm font-medium text-rose">
-            Couldn’t load auctions: {error}
+            The auction floor is offline right now. Please try again later.
           </div>
         ) : auctions.length === 0 ? (
           <div className="rounded-3xl border border-dashed border-border bg-surface p-12 text-center shadow-card">

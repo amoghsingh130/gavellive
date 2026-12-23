@@ -1,6 +1,6 @@
 /**
  * Curated item media, keyed by a keyword that appears in the auction title.
- * This keeps rich lot imagery in typed code without a DSQL schema change. The
+ * This keeps rich lot imagery in typed code without a schema change. The
  * DB still stores a single primary `image_url`, so SSR cards work from the DB
  * alone; detail/landing pages can look up matching galleries here.
  */

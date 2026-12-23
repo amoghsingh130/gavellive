@@ -1,44 +1,12 @@
-// Applies db/schema.sql to the Aurora DSQL cluster, one statement at a time,
-// reporting exactly which statements succeed and which DSQL rejects.
-// This doubles as the Phase 1 capability spike.
-//
-// Run with:  npm run db:push
-// (uses Node's native --env-file to load .env.local)
+// Applies db/schema.sql one statement at a time, reporting each result.
+// Run with: npm run db:push
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import pg from "pg";
-import { DsqlSigner } from "@aws-sdk/dsql-signer";
+import { connect, isPostgres } from "./_db.mjs";
 
-const { Client } = pg;
-
-const region = process.env.AWS_REGION ?? "us-east-1";
-const host = process.env.DSQL_ENDPOINT;
-const user = process.env.DSQL_USER ?? "admin";
-const database = process.env.DSQL_DATABASE ?? "postgres";
-
-if (!host) {
-  console.error("DSQL_ENDPOINT is not set (check .env.local).");
-  process.exit(1);
-}
-
-const signer = new DsqlSigner({ hostname: host, region });
-const token =
-  user === "admin"
-    ? await signer.getDbConnectAdminAuthToken()
-    : await signer.getDbConnectAuthToken();
-
-const client = new Client({
-  host,
-  port: 5432,
-  user,
-  database,
-  password: token,
-  ssl: { rejectUnauthorized: true },
-});
-await client.connect();
-console.log(`Connected to ${host}\n`);
+const client = await connect();
 
 const here = dirname(fileURLToPath(import.meta.url));
 const sql = readFileSync(join(here, "..", "db", "schema.sql"), "utf8");
@@ -47,11 +15,13 @@ const sql = readFileSync(join(here, "..", "db", "schema.sql"), "utf8");
 // (schema.sql has no functions/dollar-quoted bodies, so a simple split is safe.)
 const statements = sql
   .split("\n")
-  .filter((line) => !line.trim().startsWith("--"))
+  .map((line) => line.replace(/--.*$/, ""))
   .join("\n")
   .split(";")
   .map((s) => s.trim())
-  .filter(Boolean);
+  .filter(Boolean)
+  // ASYNC index builds are DSQL-only syntax.
+  .map((s) => (isPostgres ? s.replace("CREATE INDEX ASYNC", "CREATE INDEX") : s));
 
 let ok = 0;
 let fail = 0;

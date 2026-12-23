@@ -6,42 +6,27 @@ import { setBidder, useBidder, type Bidder } from "./useBidder";
 import type { PublicUser } from "@/lib/users";
 
 /**
- * "Bidding as <name>" picker that lives in the header. Loads the seeded roster
- * lazily on first open and persists the choice via the shared useBidder store.
+ * "Bidding as <name>" picker that lives in the header. Loads the seeded roster and persists the choice via the shared useBidder store.
  */
 export default function BidderPicker() {
-  const { bidder, ready } = useBidder();
+  const bidder = useBidder();
   const [open, setOpen] = useState(false);
   const [users, setUsers] = useState<PublicUser[] | null>(null);
-  const [loading, setLoading] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
   // Auto-pick the first bidder once the roster loads if nothing is chosen yet.
   useEffect(() => {
-    if (ready && !bidder && users && users.length > 0) {
+    if (!bidder && users && users.length > 0) {
       const u = users[0];
-      setBidder({ id: u.id, name: u.display_name ?? u.email });
+      setBidder({ id: u.id, name: u.display_name ?? "Bidder" });
     }
-  }, [ready, bidder, users]);
+  }, [bidder, users]);
 
-  async function loadUsers() {
-    if (users || loading) return;
-    setLoading(true);
-    try {
-      const res = await fetch("/api/users");
-      const data = await res.json();
-      setUsers(data.users ?? []);
-    } catch {
-      setUsers([]);
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  // Load the roster eagerly so the auto-pick can happen without a click.
   useEffect(() => {
-    loadUsers();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    fetch("/api/users")
+      .then((r) => r.json())
+      .then((data) => setUsers(data.users ?? []))
+      .catch(() => setUsers([]));
   }, []);
 
   // Close on outside click.
@@ -55,7 +40,7 @@ export default function BidderPicker() {
   }, [open]);
 
   function pick(u: PublicUser) {
-    const b: Bidder = { id: u.id, name: u.display_name ?? u.email };
+    const b: Bidder = { id: u.id, name: u.display_name ?? "Bidder" };
     setBidder(b);
     setOpen(false);
   }
@@ -87,7 +72,7 @@ export default function BidderPicker() {
             Bidding as
           </p>
           <div className="scroll-thin max-h-72 overflow-y-auto py-1">
-            {loading && (
+            {!users && (
               <p className="px-3 py-3 text-sm text-text-muted">Loading roster…</p>
             )}
             {users && users.length === 0 && (
@@ -106,10 +91,10 @@ export default function BidderPicker() {
                   }`}
                 >
                   <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-accent-soft text-[10px] font-bold text-accent">
-                    {initials(u.display_name ?? u.email)}
+                    {initials(u.display_name)}
                   </span>
                   <span className="min-w-0 flex-1 truncate text-text">
-                    {u.display_name ?? u.email}
+                    {u.display_name ?? "Bidder"}
                   </span>
                   {active && <span className="text-emerald">✓</span>}
                 </button>

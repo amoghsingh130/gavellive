@@ -1,19 +1,13 @@
--- GavelLive — Aurora DSQL schema (source of truth)
+-- GavelLive schema. Runs unchanged on Aurora DSQL and on PostgreSQL.
 --
--- IMPORTANT: Aurora DSQL is a PostgreSQL *subset*. This schema is written
--- defensively around its known limitations, but every statement must be
--- validated against your live cluster during the Phase 1 spike:
---   * NO FOREIGN KEY constraints in DSQL  -> referential integrity is enforced
---     in the application layer (the *_id columns below are logical refs only).
---   * Secondary indexes are created asynchronously via CREATE INDEX ASYNC,
---     outside of a transaction.
---   * gen_random_uuid() is expected to be available for UUID primary keys.
---   * Verify TIMESTAMPTZ DEFAULT now() is accepted; otherwise set timestamps
---     from the app layer.
+-- * scripts/db-push.mjs runs statements one at a time (DSQL allows one DDL
+--   statement per transaction) and drops the ASYNC keyword on PostgreSQL.
+-- * No foreign keys: DSQL had none when this was written. placeBid() checks that
+--   the bidder and auction exist inside the bid transaction instead.
 
 CREATE TABLE IF NOT EXISTS users (
   id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  clerk_id      TEXT NOT NULL,            -- maps to the Clerk user id
+  external_id   TEXT NOT NULL,            -- id from an auth provider (seeded in the demo)
   email         TEXT NOT NULL,
   display_name  TEXT,
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -30,11 +24,13 @@ CREATE TABLE IF NOT EXISTS auctions (
   reserve_price           NUMERIC(12,2),
   current_high_bid        NUMERIC(12,2),
   current_high_bidder_id  UUID,                    -- -> users.id (app-enforced)
-  status                  TEXT NOT NULL DEFAULT 'live',  -- live | closed | ended
+  status                  TEXT NOT NULL DEFAULT 'live',  -- live | ended
   anti_snipe_window_secs  INTEGER NOT NULL DEFAULT 30,
   anti_snipe_extend_secs  INTEGER NOT NULL DEFAULT 30,
   starts_at               TIMESTAMPTZ,
   ends_at                 TIMESTAMPTZ NOT NULL,
+  relist_secs             INTEGER,                 -- demo lots reopen for this long; NULL = never
+  is_lab                  BOOLEAN NOT NULL DEFAULT false,  -- throwaway Concurrency Lab lot
   created_at              TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -46,11 +42,8 @@ CREATE TABLE IF NOT EXISTS bids (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- Indexes (run individually; DSQL creates them asynchronously).
--- If CREATE INDEX ASYNC or IF NOT EXISTS is rejected, fall back to plain
--- CREATE INDEX and run each on its own.
-CREATE INDEX ASYNC IF NOT EXISTS idx_users_clerk_id
-  ON users (clerk_id);
+CREATE INDEX ASYNC IF NOT EXISTS idx_users_external_id
+  ON users (external_id);
 CREATE INDEX ASYNC IF NOT EXISTS idx_auctions_status_ends_at
   ON auctions (status, ends_at);
 CREATE INDEX ASYNC IF NOT EXISTS idx_bids_auction_created

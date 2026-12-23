@@ -23,9 +23,10 @@ export default function ImageGallery({
 }) {
   const [index, setIndex] = useState(0);
   const [drag, setDrag] = useState(0); // px offset while dragging
+  const [dragging, setDragging] = useState(false);
+  const [width, setWidth] = useState(1);
   const [tilt, setTilt] = useState({ x: 0, y: 0 });
   const startX = useRef<number | null>(null);
-  const trackRef = useRef<HTMLDivElement>(null);
 
   if (!images || images.length === 0) {
     return (
@@ -41,6 +42,8 @@ export default function ImageGallery({
 
   function onPointerDown(e: React.PointerEvent) {
     startX.current = e.clientX;
+    setWidth(e.currentTarget.clientWidth || 1);
+    setDragging(true);
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   }
   function onPointerMove(e: React.PointerEvent) {
@@ -60,10 +63,10 @@ export default function ImageGallery({
       else if (drag > 40) go(index - 1);
     }
     startX.current = null;
+    setDragging(false);
     setDrag(0);
   }
 
-  const width = trackRef.current?.clientWidth ?? 1;
   const pct = (-index * 100) + (drag / width) * 100;
 
   return (
@@ -81,14 +84,13 @@ export default function ImageGallery({
         endDrag();
         setTilt({ x: 0, y: 0 });
       }}
-      style={{ perspective: "1200px", cursor: startX.current != null ? "grabbing" : "grab" }}
+      style={{ perspective: "1200px", cursor: dragging ? "grabbing" : "grab" }}
     >
       <div
-        ref={trackRef}
         className="flex h-full w-full transition-transform duration-300 ease-out"
         style={{
           transform: `translateX(${pct}%) rotateX(${tilt.x}deg) rotateY(${tilt.y}deg)`,
-          transitionDuration: startX.current != null ? "0ms" : "300ms",
+          transitionDuration: dragging ? "0ms" : "300ms",
         }}
       >
         {images.map((src, i) => (
