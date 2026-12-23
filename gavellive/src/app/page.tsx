@@ -42,15 +42,13 @@ export default async function Landing() {
             auction floor.
             <br />
             <span className="bg-gradient-to-r from-accent to-accent-2 bg-clip-text text-transparent">
-              Provably fair.
+              One true winner.
             </span>
           </h1>
 
           <p className="mt-5 max-w-md text-base leading-relaxed text-text-muted">
-            Bid in real time on rare lots. Every bid is a serializable
-            transaction on a strongly-consistent database — so the price is
-            always right, and there&apos;s always exactly one winner. Even under
-            hundreds of bids at once.
+            Bid in real time on rare lots. However many people bid at once,
+            the price is always right and exactly one person wins.
           </p>
 
           <div className="mt-7 flex flex-wrap items-center gap-3">
@@ -61,42 +59,16 @@ export default async function Landing() {
               Enter the floor →
             </Link>
             <Link
-              href="#how-it-works"
+              href="/lab"
               className="rounded-xl border border-border bg-surface px-6 py-3 text-sm font-bold text-text shadow-card transition-colors hover:border-accent/40"
             >
-              How it works
+              Try to break it
             </Link>
           </div>
 
-          <div className="mt-8 flex items-center gap-6 text-xs font-medium text-text-faint">
-            <span>⚖︎ Strong consistency</span>
-            <span>↻ Anti-snipe</span>
-            <span>✓ Zero lost writes</span>
-          </div>
         </div>
 
         <FeaturedShowcase lots={featured} />
-      </section>
-
-      {/* ---------------- Stats strip ---------------- */}
-      <section className="border-y border-border-soft bg-surface">
-        <div className="mx-auto grid max-w-6xl grid-cols-2 gap-px overflow-hidden px-4 sm:grid-cols-4 sm:px-6">
-          {[
-            { n: "300", l: "concurrent bids" },
-            { n: "0", l: "lost writes" },
-            { n: "1", l: "winner, always" },
-            { n: "414", l: "OCC retries handled" },
-          ].map((s) => (
-            <div key={s.l} className="px-2 py-7 text-center">
-              <p className="nums text-3xl font-extrabold text-text sm:text-4xl">
-                {s.n}
-              </p>
-              <p className="mt-1 text-[11px] font-semibold uppercase tracking-wider text-text-faint">
-                {s.l}
-              </p>
-            </div>
-          ))}
-        </div>
       </section>
 
       {/* ---------------- How it works ---------------- */}
@@ -105,8 +77,8 @@ export default async function Landing() {
           How it works
         </h2>
         <p className="mt-2 max-w-lg text-sm text-text-muted">
-          A real auction is a correctness-under-concurrency problem. GavelLive
-          makes the database the hero.
+          A real auction is a correctness-under-concurrency problem. Here is how
+          GavelLive handles it.
         </p>
 
         <div className="mt-8 grid gap-5 md:grid-cols-3">
@@ -123,8 +95,8 @@ export default async function Landing() {
             },
             {
               n: "03",
-              t: "Settled on Aurora DSQL",
-              d: "Every bid is a serializable transaction. Conflicts retry via OCC; the winner is the single source of truth.",
+              t: "Conflicts retry themselves",
+              d: "Each bid is one database transaction. When two collide, the loser re-reads the new price and tries again.",
             },
           ].map((c) => (
             <div
@@ -150,22 +122,20 @@ export default async function Landing() {
                 See it for yourself
               </p>
               <h3 className="mt-2 text-2xl font-extrabold tracking-tight text-text">
-                Fire hundreds of bids at once.
+                Break the simple version.
                 <br />
-                Watch the invariants hold.
+                Then try the real one.
               </h3>
               <p className="mt-2 text-sm text-text-muted">
-                Open a lot and run the in-app concurrency proof — genuine
-                concurrent transactions against Aurora DSQL, with live throughput,
-                OCC-conflict, and latency telemetry, then four invariant checks
-                turning green.
+                The Concurrency Lab fires up to 300 real bids through two
+                implementations and shows which bids each one lost.
               </p>
             </div>
             <Link
-              href="/auctions"
+              href="/lab"
               className="shrink-0 rounded-xl bg-gradient-to-r from-accent to-accent-2 px-6 py-3 text-sm font-bold text-white shadow-lg shadow-accent/30 transition-opacity hover:opacity-90"
             >
-              Run the proof →
+              Open the lab →
             </Link>
           </div>
         </div>

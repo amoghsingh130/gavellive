@@ -1,61 +1,104 @@
-import { Client } from "pg";
+import { Client, Pool, type ClientBase } from "pg";
 import { DsqlSigner } from "@aws-sdk/dsql-signer";
 
 /**
- * Aurora DSQL connection helper.
+ * Database access. Two interchangeable drivers, one transaction contract:
  *
- * DSQL uses short-lived IAM auth tokens instead of static passwords, so we
- * generate a fresh token per connection. In serverless (Vercel) we keep
- * connections short-lived: open -> query -> close. Do NOT hold a long-lived
- * pool — tokens expire (~15 min) and Vercel functions are ephemeral.
+ *   DATABASE_URL set   -> any PostgreSQL (local, CI, or a hosted instance)
+ *   DSQL_ENDPOINT set  -> Amazon Aurora DSQL with short-lived IAM tokens
  *
- * Required env vars (see .env.example):
- *   AWS_REGION       e.g. us-east-1
- *   DSQL_ENDPOINT    <cluster-id>.dsql.<region>.on.aws
- *   DSQL_USER        defaults to "admin"
- *   DSQL_DATABASE    defaults to "postgres"
- * Plus AWS credentials via the default provider chain
- * (AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY, or an attached IAM role).
+ * Both run bids under snapshot isolation (PostgreSQL REPEATABLE READ) and both
+ * report a write-write conflict as SQLSTATE 40001, so lib/bids.ts does not know
+ * which one it is talking to. They differ in *when* the conflict surfaces:
+ * DSQL takes no locks and aborts the loser at COMMIT; Postgres makes the loser
+ * wait on the row lock and aborts it at UPDATE.
  */
 
-const region = process.env.AWS_REGION ?? "us-east-1";
-const host = process.env.DSQL_ENDPOINT;
-const user = process.env.DSQL_USER ?? "admin";
-const database = process.env.DSQL_DATABASE ?? "postgres";
+export type Driver = "postgres" | "dsql";
 
-async function generateAuthToken(): Promise<string> {
-  if (!host) {
-    throw new Error("DSQL_ENDPOINT is not set");
-  }
-  const signer = new DsqlSigner({ hostname: host, region });
-  // The "admin" role uses the admin token; custom DB roles use the standard one.
-  return user === "admin"
-    ? signer.getDbConnectAdminAuthToken()
-    : signer.getDbConnectAuthToken();
+export function driver(): Driver {
+  return process.env.DATABASE_URL ? "postgres" : "dsql";
 }
 
-/** Open a fresh authenticated DSQL client. Caller is responsible for end(). */
-export async function getClient(): Promise<Client> {
-  if (!host) {
-    throw new Error("DSQL_ENDPOINT is not set");
+export function engineLabel(): string {
+  return driver() === "postgres" ? "PostgreSQL" : "Aurora DSQL";
+}
+
+/**
+ * DSQL's isolation level is fixed at REPEATABLE READ. Postgres defaults to READ
+ * COMMITTED, which would silently allow lost updates, so ask for it explicitly.
+ */
+export function beginSql(): string {
+  return driver() === "postgres"
+    ? "BEGIN ISOLATION LEVEL REPEATABLE READ"
+    : "BEGIN";
+}
+
+/** True when the database aborted us because another transaction won the race. */
+export function isConflict(err: unknown): boolean {
+  const code = (err as { code?: string } | null)?.code;
+  return code === "40001" || code === "40P01";
+}
+
+// Postgres credentials don't expire, so connections are pooled per instance.
+let pool: Pool | null = null;
+
+function getPool(): Pool {
+  if (!pool) {
+    pool = new Pool({
+      connectionString: process.env.DATABASE_URL,
+      max: Number(process.env.PG_POOL_MAX ?? 50),
+      idleTimeoutMillis: 10_000,
+      connectionTimeoutMillis: 10_000,
+    });
+    // Without a listener, an idle connection dropping would crash the process.
+    pool.on("error", (err) => console.error("idle pg client error", err));
   }
-  const token = await generateAuthToken();
+  return pool;
+}
+
+/** Close pooled connections (tests and scripts; the server never calls this). */
+export async function closePool(): Promise<void> {
+  const p = pool;
+  pool = null;
+  await p?.end();
+}
+
+/** DSQL auth tokens expire, so each unit of work opens a fresh connection. */
+async function connectDsql(): Promise<Client> {
+  const host = process.env.DSQL_ENDPOINT;
+  if (!host) throw new Error("Set DATABASE_URL or DSQL_ENDPOINT");
+  const region = process.env.AWS_REGION ?? "us-east-1";
+  const user = process.env.DSQL_USER ?? "admin";
+  const signer = new DsqlSigner({ hostname: host, region });
   const client = new Client({
     host,
     port: 5432,
     user,
-    database,
-    password: token,
-    // DSQL requires TLS; it presents a publicly-trusted certificate.
+    database: process.env.DSQL_DATABASE ?? "postgres",
+    password:
+      user === "admin"
+        ? await signer.getDbConnectAdminAuthToken()
+        : await signer.getDbConnectAuthToken(),
     ssl: { rejectUnauthorized: true },
   });
   await client.connect();
   return client;
 }
 
-/** Run work against a short-lived DSQL connection, always closing it after. */
-export async function withDb<T>(fn: (client: Client) => Promise<T>): Promise<T> {
-  const client = await getClient();
+/** Run work on one connection, always releasing it afterwards. */
+export async function withDb<T>(
+  fn: (client: ClientBase) => Promise<T>,
+): Promise<T> {
+  if (driver() === "postgres") {
+    const client = await getPool().connect();
+    try {
+      return await fn(client);
+    } finally {
+      client.release();
+    }
+  }
+  const client = await connectDsql();
   try {
     return await fn(client);
   } finally {

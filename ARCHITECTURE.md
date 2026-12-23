@@ -1,136 +1,90 @@
-# GavelLive — Architecture
+# Architecture
 
-Real-time global auction house. **Aurora DSQL is the hero**: the strong-consistency
-source of truth that guarantees correctness under heavy bid concurrency.
-
-> Diagrams are [Mermaid](https://mermaid.js.org) — they render natively on GitHub
-> and most Markdown viewers. Solid = built & proven; dashed = planned/future work.
-
----
-
-## System diagram
+GavelLive is one Next.js app on Vercel talking directly to one database. There is
+no cache, queue or background worker: the database is the only source of truth.
 
 ```mermaid
-flowchart TB
-    subgraph Client["Browser"]
-        UI["Next.js App Router UI"]
+flowchart LR
+    UI["Browser"]
+    subgraph App["Next.js on Vercel"]
+        BIDS["lib/bids.ts<br/>place a bid"]
+        AUC["lib/auctions.ts<br/>read, close, relist"]
+        LAB["lib/lab.ts<br/>naive vs. safe experiment"]
+        DBM["lib/db.ts<br/>connection and isolation level"]
     end
+    DB[("Aurora DSQL<br/>or PostgreSQL")]
 
-    subgraph Vercel["Vercel"]
-        direction TB
-        WRITE["POST /api/auctions/:id/bids<br/>Route Handler (Node runtime)"]
-        READ["GET /api/auctions(/:id)<br/>Route Handler (Node runtime)"]
-        CLOSE["POST /api/auctions/:id/close<br/>winner finalization"]
-        BIDLIB["lib/bids.ts<br/>serializable place-bid txn<br/>+ OCC retry + anti-snipe"]
-        AUCLIB["lib/auctions.ts<br/>reads + lazy close-on-read"]
-    end
-
-    subgraph AWS["AWS"]
-        DSQL[("Aurora DSQL<br/>source of truth<br/>users · auctions · bids")]
-    end
-
-    UI -- "place bid" --> WRITE
-    UI -- "poll ~750ms" --> READ
-    UI -- "finalize" --> CLOSE
-    WRITE --> BIDLIB
-    READ --> AUCLIB
-    CLOSE --> AUCLIB
-    BIDLIB -- "IAM-token auth · TLS<br/>serializable txn (OCC)" --> DSQL
-    AUCLIB -- "IAM-token auth · TLS" --> DSQL
-
-    %% ---- Future work (Phase 4: scale-out — read fanout fans wide; the write
-    %% path stays one serializable txn, so the correctness core is unchanged) ----
-    DDB[("DynamoDB<br/>hot-state · bid stream<br/>WS connection registry")]
-    STREAMS["DynamoDB Streams"]
-    FANOUT["Lambda fanout"]
-    WS["API Gateway<br/>WebSockets"]
-    CLERK["Clerk<br/>auth / identity"]
-
-    BIDLIB -. "on commit (future)" .-> DDB
-    DDB -.-> STREAMS
-    STREAMS -.-> FANOUT
-    FANOUT -. "push" .-> WS
-    WS -.-> UI
-    UI -. "auth (future)" .-> CLERK
-
-    classDef future stroke-dasharray:5 5,fill:#f7f7f7,color:#666;
-    class DDB,STREAMS,FANOUT,WS,CLERK future;
+    UI -- "POST /api/auctions/:id/bids" --> BIDS
+    UI -- "GET /api/auctions/:id, every 750 ms" --> AUC
+    UI -- "POST /api/lab, streamed" --> LAB
+    LAB --> BIDS
+    BIDS --> DBM
+    AUC --> DBM
+    DBM --> DB
 ```
 
----
+## Placing a bid
 
-## Place-bid transaction (the correctness core)
+Each bid is one transaction at snapshot isolation (PostgreSQL's `REPEATABLE READ`,
+which is also DSQL's fixed level):
 
-Aurora DSQL uses **optimistic concurrency control** — no row locks. Concurrent
-bids read the same snapshot; at COMMIT, DSQL aborts whichever transaction would
-break serializability (SQLSTATE `40001`). The handler catches that, re-reads the
-now-higher price, and retries with backoff.
+1. Read the auction row, and check that the bidder exists.
+2. Reject if the lot isn't live, the clock has run out, or the bid is below the
+   current price plus the increment. Prices are compared in integer cents.
+3. Insert the bid.
+4. Update the auction's price, high bidder and, inside the anti-snipe window, its
+   end time.
 
-```mermaid
-sequenceDiagram
-    participant C as Client
-    participant H as Route Handler
-    participant B as lib/bids.ts
-    participant D as Aurora DSQL
+Every accepted bid writes the same auction row, so concurrent bids always conflict
+and the database aborts all but one with SQLSTATE `40001`. The aborted ones retry
+from step 1, up to 25 times, then return HTTP 503.
 
-    C->>H: POST /bids { bidderId, amount }
-    H->>B: placeBid()
-    loop until commit or max retries
-        B->>D: BEGIN
-        B->>D: SELECT auction snapshot
-        Note over B: validate status=live,<br/>now < ends_at,<br/>amount ≥ high + increment
-        B->>D: INSERT bid
-        B->>D: UPDATE high bid (+ extend ends_at if anti-snipe)
-        B->>D: COMMIT
-        alt commit succeeds
-            D-->>B: ok
-        else OCC conflict (40001)
-            D-->>B: serialization failure
-            Note over B: ROLLBACK, backoff (jitter), retry
-        end
-    end
-    B-->>H: accepted | rejected (reason) + attempts
-    H-->>C: 200 / 409
-```
-
----
-
-## Proven correctness (load test on real DSQL)
-
-`scripts/load-test.mjs` fires N concurrent bids at the live endpoint, then
-verifies invariants directly against DSQL:
-
-| Invariant | Result (300 concurrent bids) |
-|---|---|
-| No lost / duplicate writes (bid rows == accepted responses) | ✅ |
-| Final price == highest accepted bid == `MAX(bids.amount)` | ✅ |
-| Exactly one `current_high_bidder`, and it is the top bidder | ✅ |
-| OCC retries observed (contention was real) | 414 extra attempts, max 4 on one bid |
-
----
-
-## Components
-
-| Component | Status | Notes |
+| | Aurora DSQL | PostgreSQL |
 |---|---|---|
-| Next.js (App Router) on Vercel | ✅ Built | Hand-built UI |
-| Aurora DSQL | ✅ Live | Single-region us-east-1; IAM-token auth from serverless |
-| Place-bid OCC transaction + anti-snipe | ✅ Built & proven | `lib/bids.ts` |
-| Winner finalization (lazy close-on-read + force-close) | ✅ Built | `lib/auctions.ts` |
-| Concurrency load-test harness | ✅ Built | `scripts/load-test.mjs` |
-| Clerk auth | ⏳ Planned | Installed; not yet wired |
-| DynamoDB hot-state + Streams fanout | ⏳ Future | Phase 4 push scale-out |
-| API Gateway WebSockets push | ⏳ Future | Replaces ~750ms polling |
+| Locks | None | Row lock on update |
+| Conflict appears | At `COMMIT` | At `UPDATE`, after waiting |
+| Isolation | Fixed at `REPEATABLE READ` | Must be requested; the default allows lost updates |
+| Connections | New per request, using an IAM token | Pooled per server instance |
 
----
+## Closing a lot
 
-## Data model (Aurora DSQL — PostgreSQL subset)
+There is no scheduler. The first read after a lot's clock runs out closes it with
+one conditional update:
 
-`users(id, clerk_id, email, display_name, created_at)`
-`auctions(id, seller_id, title, …, starting_price, bid_increment, reserve_price,
-current_high_bid, current_high_bidder_id, status, anti_snipe_window_secs,
-anti_snipe_extend_secs, starts_at, ends_at, created_at)`
-`bids(id, auction_id, bidder_id, amount, created_at)` — append-only
+```sql
+UPDATE auctions SET status = 'ended'
+ WHERE status = 'live' AND ends_at <= now()
+```
 
-DSQL has no FOREIGN KEY constraints, so referential integrity is enforced in the
-application layer; UUID primary keys via `gen_random_uuid()`.
+A bid that lands first and extends the clock makes the condition false, so the lot
+stays open. Closing also writes the auction row, so it conflicts with in-flight
+bids the same way they conflict with each other.
+
+Demo lots reopen three minutes after they end, so the public floor is never empty.
+The reopening update repeats its condition, so when several requests try at once
+only one succeeds.
+
+## Data model
+
+| Table | Holds |
+|---|---|
+| `users` | Seeded bidders |
+| `auctions` | One row per lot: price, high bidder, clock and anti-snipe settings |
+| `bids` | Every accepted bid; append-only while a lot is open |
+
+The current price is stored on `auctions` rather than computed from `bids`. That
+makes reads cheap, and it gives concurrent bids a shared row to conflict on, which
+is what makes the design correct.
+
+There are no foreign keys, because DSQL didn't support them when the schema was
+written. The bid transaction checks both references itself.
+
+## If this had to scale
+
+These are ideas, not things that exist in the repo.
+
+- **Reads:** push updates over WebSockets or server-sent events instead of polling.
+- **Bids on one lot:** the hot row is the ceiling. Dropping bids that are already
+  too low before they open a transaction would remove most of the contention.
+- **Regions:** multi-region DSQL keeps one consistent price, at the cost of
+  cross-region latency on every commit.

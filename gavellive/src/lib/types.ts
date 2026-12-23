@@ -1,14 +1,6 @@
-// Domain types mirroring the DSQL schema (db/schema.sql).
+// Domain types mirroring the schema (db/schema.sql).
 
-export type AuctionStatus = "live" | "closed" | "ended";
-
-export interface User {
-  id: string;
-  clerk_id: string;
-  email: string;
-  display_name: string | null;
-  created_at: string;
-}
+export type AuctionStatus = "live" | "ended";
 
 export interface Auction {
   id: string;
@@ -26,6 +18,8 @@ export interface Auction {
   anti_snipe_extend_secs: number;
   starts_at: string | null;
   ends_at: string;
+  relist_secs: number | null;
+  is_lab: boolean;
   created_at: string;
 }
 

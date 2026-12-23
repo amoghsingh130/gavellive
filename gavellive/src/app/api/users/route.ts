@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { serverError } from "@/lib/http";
 import { listUsers } from "@/lib/users";
 
 export const runtime = "nodejs";
@@ -10,9 +11,6 @@ export async function GET() {
     const users = await listUsers();
     return NextResponse.json({ users });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : String(err) },
-      { status: 500 },
-    );
+    return serverError(err);
   }
 }

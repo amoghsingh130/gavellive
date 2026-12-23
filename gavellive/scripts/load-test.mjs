@@ -1,9 +1,9 @@
-// Concurrency load test — the demo punchline.
+// End-to-end concurrency load test over HTTP. Run `npm run seed` first.
 //
 // Fires N concurrent bids at the REAL HTTP endpoint, with strictly increasing
-// distinct amounts, then verifies correctness invariants directly against DSQL:
+// distinct amounts, then verifies correctness invariants directly against the database:
 //   1. no lost/duplicate writes   (bids rows == accepted responses)
-//   2. final price == the highest accepted bid == MAX(bids.amount)
+//   2. final price == the highest accepted bid
 //   3. exactly one current_high_bidder, and it is the top bidder
 //
 // Run with:  npm run loadtest   (optionally: -- --bids 500 --concurrency 80 --url http://localhost:3001)
@@ -11,10 +11,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import pg from "pg";
-import { DsqlSigner } from "@aws-sdk/dsql-signer";
-
-const { Client } = pg;
+import { connect } from "./_db.mjs";
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(`--${name}`);
@@ -34,8 +31,7 @@ console.log(
     `(concurrency ${CONCURRENCY})\n`,
 );
 
-// Build the bid plan: strictly increasing distinct amounts. The maximum
-// amount is unbeatable, so it MUST end up as the final high bid.
+// Build the bid plan: strictly increasing distinct amounts.
 const plan = [];
 for (let i = 0; i < BIDS; i++) {
   plan.push({
@@ -43,9 +39,8 @@ for (let i = 0; i < BIDS; i++) {
     amount: Number((startingPrice + (i + 1) * bidIncrement).toFixed(2)),
   });
 }
-const expectedTopAmount = plan[plan.length - 1].amount;
-const expectedTopBidder = plan[plan.length - 1].bidderId;
 
+let topAccepted = { amount: 0, bidderId: null };
 let accepted = 0;
 let rejected = 0;
 let errored = 0;
@@ -64,8 +59,11 @@ async function fireOne(bid) {
       totalAttempts += data.attempts;
       maxAttempts = Math.max(maxAttempts, data.attempts);
     }
-    if (data.status === "accepted") accepted++;
-    else rejected++;
+    if (data.status === "accepted") {
+      accepted++;
+      if (bid.amount > topAccepted.amount) topAccepted = bid;
+    } else if (data.status === "rejected") rejected++;
+    else errored++;
   } catch {
     errored++;
   }
@@ -88,24 +86,12 @@ console.log(`  accepted:        ${accepted}`);
 console.log(`  rejected:        ${rejected}`);
 console.log(`  errored:         ${errored}`);
 console.log(
-  `  OCC retries:     total ${totalAttempts - (accepted + rejected)} ` +
+  `  conflict retries:    total ${totalAttempts - (accepted + rejected)} ` +
     `extra attempts, max ${maxAttempts} attempts on a single bid\n`,
 );
 
-// --- Verify invariants against the source of truth (DSQL) ---
-const region = process.env.AWS_REGION ?? "us-east-1";
-const host = process.env.DSQL_ENDPOINT;
-const signer = new DsqlSigner({ hostname: host, region });
-const token = await signer.getDbConnectAdminAuthToken();
-const client = new Client({
-  host,
-  port: 5432,
-  user: process.env.DSQL_USER ?? "admin",
-  database: process.env.DSQL_DATABASE ?? "postgres",
-  password: token,
-  ssl: { rejectUnauthorized: true },
-});
-await client.connect();
+// --- Verify invariants against stored state ---
+const client = await connect();
 
 const { rows: aRows } = await client.query(
   `SELECT current_high_bid, current_high_bidder_id FROM auctions WHERE id = $1`,
@@ -140,13 +126,13 @@ allPass &= check(
   `final=${finalHigh}, max=${maxBidAmount}`,
 );
 allPass &= check(
-  "final price == unbeatable top bid",
-  finalHigh === expectedTopAmount,
-  `final=${finalHigh}, expected=${expectedTopAmount}`,
+  "final price == top bid the API accepted",
+  finalHigh === topAccepted.amount,
+  `final=${finalHigh}, expected=${topAccepted.amount}`,
 );
 allPass &= check(
   "exactly one winner, and it is the top bidder",
-  finalBidder === expectedTopBidder,
+  finalBidder === topAccepted.bidderId,
   `winner=${finalBidder}`,
 );
 

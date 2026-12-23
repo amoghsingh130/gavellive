@@ -15,7 +15,7 @@ export default function Header() {
                 Gavel<span className="text-accent">Live</span>
               </span>
               <span className="text-[10px] font-medium uppercase tracking-[0.14em] text-text-faint">
-                Aurora DSQL · real-time
+                Real-time auctions
               </span>
             </span>
           </Link>
@@ -27,10 +27,10 @@ export default function Header() {
               The floor
             </Link>
             <Link
-              href="/#how-it-works"
+              href="/lab"
               className="rounded-lg px-3 py-1.5 text-sm font-semibold text-text-muted transition-colors hover:bg-surface-2 hover:text-text"
             >
-              How it works
+              Concurrency Lab
             </Link>
           </nav>
         </div>

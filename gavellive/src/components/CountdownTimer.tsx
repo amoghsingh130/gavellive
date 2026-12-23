@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { formatCountdown } from "@/lib/format";
+import { useNow } from "./useNow";
 
 /**
- * Live countdown to `endsAt`. Ticks ~1s, renders "ENDED" once the clock runs
- * out, and flashes when `endsAt` jumps forward — the visible signature of an
- * anti-snipe extension firing.
+ * Live countdown to `endsAt`. Flashes when `endsAt` jumps forward, which is the
+ * visible sign of an anti-snipe extension.
  */
 export default function CountdownTimer({
   endsAt,
@@ -19,56 +19,28 @@ export default function CountdownTimer({
   className?: string;
   onExpire?: () => void;
 }) {
-  const [remaining, setRemaining] = useState(() =>
-    Math.max(0, new Date(endsAt).getTime() - Date.now()),
-  );
-  const [flash, setFlash] = useState(false);
-  const prevEndsAt = useRef(endsAt);
-  const firedExpire = useRef(false);
+  const now = useNow();
+  const [prevEndsAt, setPrevEndsAt] = useState(endsAt);
+  const [extensions, setExtensions] = useState(0);
+  if (endsAt !== prevEndsAt) {
+    setPrevEndsAt(endsAt);
+    if (Date.parse(endsAt) > Date.parse(prevEndsAt)) setExtensions(extensions + 1);
+  }
 
-  // Detect anti-snipe extension: the deadline moved later than before.
-  useEffect(() => {
-    const prev = new Date(prevEndsAt.current).getTime();
-    const next = new Date(endsAt).getTime();
-    if (next > prev + 500) {
-      setFlash(true);
-      const t = setTimeout(() => setFlash(false), 1500);
-      prevEndsAt.current = endsAt;
-      return () => clearTimeout(t);
-    }
-    prevEndsAt.current = endsAt;
-  }, [endsAt]);
+  const remaining = ended ? 0 : Math.max(0, Date.parse(endsAt) - now);
+  const isOver = remaining === 0;
 
   useEffect(() => {
-    if (ended) {
-      setRemaining(0);
-      return;
-    }
-    const tick = () => {
-      const ms = Math.max(0, new Date(endsAt).getTime() - Date.now());
-      setRemaining(ms);
-      if (ms === 0 && !firedExpire.current) {
-        firedExpire.current = true;
-        onExpire?.();
-      }
-    };
-    tick();
-    const id = setInterval(tick, 1000);
-    return () => clearInterval(id);
-  }, [endsAt, ended, onExpire]);
-
-  const isOver = ended || remaining <= 0;
-  const urgent = !isOver && remaining < 60_000;
+    if (isOver && !ended) onExpire?.();
+  }, [isOver, ended, onExpire]);
 
   return (
     <span
+      key={extensions} // remount to replay the flash
+      suppressHydrationWarning // server and browser clocks differ slightly
       className={`nums inline-flex items-center rounded-md px-1 ${
-        isOver
-          ? "text-text-faint"
-          : urgent
-            ? "text-rose"
-            : "text-text"
-      } ${flash ? "animate-snipe text-rose" : ""} ${className}`}
+        isOver ? "text-text-faint" : remaining < 60_000 ? "text-rose" : "text-text"
+      } ${extensions > 0 && !isOver ? "animate-snipe" : ""} ${className}`}
     >
       {isOver ? "ENDED" : formatCountdown(remaining)}
     </span>

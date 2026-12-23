@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isUuid, notFound, serverError } from "@/lib/http";
 import { getAuction } from "@/lib/auctions";
 
 export const runtime = "nodejs";
@@ -11,16 +12,14 @@ export async function GET(
   ctx: { params: Promise<{ id: string }> },
 ) {
   const { id } = await ctx.params;
+  if (!isUuid(id)) return notFound();
   try {
     const detail = await getAuction(id);
     if (!detail) {
-      return NextResponse.json({ error: "auction_not_found" }, { status: 404 });
+      return notFound();
     }
     return NextResponse.json(detail);
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : String(err) },
-      { status: 500 },
-    );
+    return serverError(err);
   }
 }

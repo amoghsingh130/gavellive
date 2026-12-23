@@ -15,9 +15,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "GavelLive — Real-time auctions on Aurora DSQL",
+  title: "GavelLive: real-time auctions that stay correct under load",
   description:
-    "A real-time auction house proving correctness under concurrency. Aurora DSQL is the source of truth: zero lost writes, exactly one winner, even under hundreds of simultaneous bids.",
+    "A live auction app that keeps one winner and one correct price while hundreds of people bid at once. Break the naive version yourself in the Concurrency Lab.",
 };
 
 export default function RootLayout({

@@ -10,10 +10,7 @@
 import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import pg from "pg";
-import { DsqlSigner } from "@aws-sdk/dsql-signer";
-
-const { Client } = pg;
+import { connect } from "./_db.mjs";
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(`--${name}`);
@@ -30,33 +27,9 @@ const NAMES = [
 
 const USERS = Number(arg("users", "60"));
 
-const region = process.env.AWS_REGION ?? "us-east-1";
-const host = process.env.DSQL_ENDPOINT;
-const user = process.env.DSQL_USER ?? "admin";
-const database = process.env.DSQL_DATABASE ?? "postgres";
-if (!host) {
-  console.error("DSQL_ENDPOINT is not set (check .env.local).");
-  process.exit(1);
-}
+const client = await connect();
 
-const signer = new DsqlSigner({ hostname: host, region });
-const token =
-  user === "admin"
-    ? await signer.getDbConnectAdminAuthToken()
-    : await signer.getDbConnectAuthToken();
-
-const client = new Client({
-  host,
-  port: 5432,
-  user,
-  database,
-  password: token,
-  ssl: { rejectUnauthorized: true },
-});
-await client.connect();
-
-// Keep the demo floor deterministic for video/judging. DSQL has no FKs here,
-// but delete in dependency order so this also works in local Postgres.
+// Keep the demo floor deterministic for demos.
 await client.query("DELETE FROM bids");
 await client.query("DELETE FROM auctions");
 await client.query("DELETE FROM users");
@@ -66,9 +39,9 @@ const userIds = [];
 const stamp = Date.now();
 for (let i = 0; i < USERS; i++) {
   const { rows } = await client.query(
-    `INSERT INTO users (clerk_id, email, display_name)
+    `INSERT INTO users (external_id, email, display_name)
      VALUES ($1, $2, $3) RETURNING id`,
-    [`seed_${stamp}_${i}`, `bidder${i}@example.com`, NAMES[i % NAMES.length] + ` ${i}`],
+    [`seed_${stamp}_${i}`, `bidder${i}@example.com`, NAMES[i % NAMES.length] + (i < NAMES.length ? "" : ` ${Math.floor(i / NAMES.length) + 1}`)],
   );
   userIds.push(rows[0].id);
 }
@@ -85,8 +58,8 @@ async function insertAuction(def) {
     `INSERT INTO auctions
        (seller_id, title, description, image_url, starting_price, bid_increment,
         reserve_price, current_high_bid, current_high_bidder_id, status,
-        anti_snipe_window_secs, anti_snipe_extend_secs, ends_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+        anti_snipe_window_secs, anti_snipe_extend_secs, ends_at, relist_secs)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
      RETURNING id`,
     [
       userIds[0],
@@ -102,19 +75,21 @@ async function insertAuction(def) {
       def.anti_snipe_window_secs ?? 30,
       def.anti_snipe_extend_secs ?? 30,
       iso(def.endsAtMs),
+      // Live lots reopen for the same duration after they end.
+      def.endsAtMs > now ? Math.round((def.endsAtMs - now) / 1000) : null,
     ],
   );
   return rows[0].id;
 }
 
-// --- The stress-demo auction (long clock, the in-app showpiece target) ---
+// --- The stress-demo auction (long clock, the CLI load-test target) ---
 const stressStart = 48000;
 const stressIncrement = 1000;
 const stressId = await insertAuction({
   title:
     "1965 Patek Philippe Grand Complications Perpetual Chronograph Hand-Wind White Dial Men's Watch",
   description:
-    "A gold Patek Philippe perpetual chronograph with a white dial and black leather strap. Estimate: $90,000-$140,000. This high-drama horology lot anchors the live concurrency proof.",
+    "A gold Patek Philippe perpetual chronograph with a white dial and black leather strap. Estimate: $90,000-$140,000.",
   image_url: lot("patek-gold-chronograph.jpg"),
   starting_price: stressStart,
   bid_increment: stressIncrement,
@@ -133,7 +108,7 @@ await insertAuction({
   reserve_price: 2400,
   anti_snipe_window_secs: 30,
   anti_snipe_extend_secs: 30,
-  endsAtMs: now + 75 * 1000, // short clock for anti-snipe demo
+  endsAtMs: now + 4 * 60 * 1000, // short clock, to show anti-snipe
 });
 
 await insertAuction({

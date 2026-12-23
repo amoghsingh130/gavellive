@@ -15,7 +15,8 @@ import ImageGallery from "./ImageGallery";
 import SpinViewer from "./SpinViewer";
 import CountdownTimer from "./CountdownTimer";
 import StatusPill, { type PillState } from "./StatusPill";
-import StressPanel from "./StressPanel";
+import { useNow } from "./useNow";
+import Link from "next/link";
 
 const POLL_MS = 750;
 const ENDING_SOON_MS = 120_000;
@@ -32,7 +33,8 @@ export default function AuctionDetailClient({
 }: {
   initial: AuctionDetail;
 }) {
-  const { bidder } = useBidder();
+  const bidder = useBidder();
+  const now = useNow();
   const { toast } = useToast();
 
   const [detail, setDetail] = useState<AuctionDetail>(initial);
@@ -89,7 +91,7 @@ export default function AuctionDetailClient({
         newHigh !== bidder.id
       ) {
         const byName =
-          users[newHigh]?.display_name ?? users[newHigh]?.email ?? "another bidder";
+          users[newHigh]?.display_name ?? "another bidder";
         toast({
           kind: "error",
           title: "You've been outbid",
@@ -120,7 +122,7 @@ export default function AuctionDetailClient({
   const name = (id: string | null) =>
     id == null
       ? "—"
-      : users[id]?.display_name ?? users[id]?.email ?? "Bidder";
+      : users[id]?.display_name ?? "Bidder";
 
   const isMine = (id: string | null) => bidder != null && id === bidder.id;
 
@@ -155,7 +157,7 @@ export default function AuctionDetailClient({
         toast({
           kind: "error",
           title: "Bid rejected",
-          body: prettyReason(data.reason),
+          body: prettyReason(data.reason, data.minBid),
         });
       }
       await refresh();
@@ -197,7 +199,7 @@ export default function AuctionDetailClient({
     ? detail.sold
       ? "sold"
       : "ended"
-    : endsAtMs - Date.now() < ENDING_SOON_MS
+    : endsAtMs - now < ENDING_SOON_MS
       ? "ending-soon"
       : "live";
 
@@ -305,7 +307,7 @@ export default function AuctionDetailClient({
           </div>
         </div>
 
-        {/* Right: live state + bid panel + stress */}
+        {/* Right: live state + bid panel */}
         <div className="space-y-6">
           {/* Winner banner */}
           {ended && (
@@ -324,7 +326,7 @@ export default function AuctionDetailClient({
                   <p className="mt-1 text-lg font-bold text-text">
                     {name(detail.winnerId)}
                     {isMine(detail.winnerId) && (
-                      <span className="ml-1.5 text-sm font-semibold text-accent">— that's you!</span>
+                      <span className="ml-1.5 text-sm font-semibold text-accent">— that&apos;s you!</span>
                     )}
                   </p>
                   <p className="nums mt-0.5 text-sm text-text-muted">
@@ -454,30 +456,34 @@ export default function AuctionDetailClient({
             )}
           </div>
 
-          {/* Showpiece */}
-          <StressPanel
-            auctionId={a.id}
-            live={!ended}
-            onComplete={refresh}
-          />
+          <Link
+            href="/lab"
+            className="block rounded-3xl border border-border bg-surface p-5 shadow-card transition-colors hover:border-accent/50"
+          >
+            <p className="text-sm font-bold text-text">
+              What if 300 people bid at once?
+            </p>
+            <p className="mt-1 text-sm leading-relaxed text-text-muted">
+              Run it in the Concurrency Lab and see how a simple auction sells to
+              the wrong bidder.
+            </p>
+            <p className="mt-3 text-sm font-bold text-accent">Open the lab →</p>
+          </Link>
         </div>
       </div>
     </main>
   );
 }
 
-function prettyReason(reason?: string): string {
-  if (!reason) return "Try a higher amount.";
-  if (reason.startsWith("bid_too_low")) {
-    const m = reason.match(/min ([\d.]+)/);
-    return m ? `Too low — minimum is ${formatMoney(m[1])}.` : "Bid too low.";
-  }
+function prettyReason(reason?: string, minBid?: string): string {
+  if (reason === "bid_too_low") return `The minimum is ${formatMoney(minBid)}.`;
   const map: Record<string, string> = {
     auction_not_found: "This auction no longer exists.",
     auction_not_live: "This auction isn't live.",
     auction_ended: "This auction has ended.",
-    max_retries_exceeded_occ_conflict:
-      "Too much contention — try again in a moment.",
+    bidder_not_found: "Pick a bidder in the header and try again.",
+    invalid_amount: "Enter a valid amount.",
+    contention: "Lots of people are bidding right now. Try again in a moment.",
   };
-  return map[reason] ?? reason;
+  return map[reason ?? ""] ?? "Something went wrong. Try again.";
 }
